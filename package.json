@@ -13,7 +13,8 @@
     "mysql2": "^3.15.3",
     "next": "16.0.3",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "twilio": "^5.10.6"
   },
   "devDependencies": {
     "babel-plugin-react-compiler": "1.0.0",

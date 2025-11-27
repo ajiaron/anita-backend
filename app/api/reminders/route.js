@@ -1,6 +1,7 @@
 // app/api/reminders/route.js
 import { randomUUID } from 'crypto';
 import { getDB } from '@/lib/db';
+import { encodeDaysToMask, computeNextFireAtWithLead } from '@/lib/scheduling';
 
 export const runtime = 'nodejs';
 
@@ -48,13 +49,21 @@ export async function GET(req) {
   }
 }
 
-
 // POST /api/reminders
-// body: { userId, title, startDateTime, endDateTime?, leadMinutes?, isRecurring?, isAllDay? }
+// body: {
+//   userId,
+//   title,
+//   startDateTime,
+//   endDateTime?,
+//   leadMinutes?,
+//   isAllDay?,
+//   recurrenceType?,      // 'none' | 'daily' | 'weekly'
+//   recurrenceDays?       // e.g. [1,3] for Mon+Wed (only used if weekly)
+// }
 export async function POST(req) {
   const db = getDB();
-
   let body;
+
   try {
     body = await req.json();
   } catch (e) {
@@ -67,36 +76,112 @@ export async function POST(req) {
     startDateTime,
     endDateTime,
     leadMinutes,
-    isRecurring,
     isAllDay,
+    recurrenceType,
+    recurrenceDays,
   } = body || {};
-
   // Basic validation
   if (!userId || !title || !startDateTime) {
-    return new Response('Missing required fields (userId, title, startDateTime)', {
-      status: 400,
-    });
+    return new Response(
+      'Missing required fields (userId, title, startDateTime)',
+      { status: 400 }
+    );
   }
 
-  // Normalize types
-  const id = randomUUID();
+  // Normalize dates
   const startDate = new Date(startDateTime);
+  if (Number.isNaN(startDate.getTime())) {
+    return new Response('Invalid startDateTime', { status: 400 });
+  }
+
   const endDate = endDateTime ? new Date(endDateTime) : null;
+  if (endDateTime && Number.isNaN(endDate.getTime())) {
+    return new Response('Invalid endDateTime', { status: 400 });
+  }
 
-  // Fallbacks
-  const leadMinutesNum = Number.isFinite(leadMinutes)
-    ? leadMinutes
-    : parseInt(leadMinutes ?? '0', 10) || 0;
+  // Normalize leadMinutes
+  const leadMinutesNum =
+    Number.isFinite(leadMinutes)
+      ? leadMinutes
+      : parseInt(leadMinutes ?? '0', 10) || 0;
 
-  const isRecurringFlag = !!isRecurring ? 1 : 0;
-  const isAllDayFlag = !!isAllDay ? 1 : 0;
+  // Normalize recurrenceType
+  const validTypes = ['none', 'daily', 'weekly'];
+  if (!recurrenceType || !validTypes.includes(recurrenceType)) {
+    recurrenceType = 'none';
+  }
+
+  // Encode recurrenceDays -> bitmask (only for weekly)
+  let recurrenceDaysMask = 0;
+  if (recurrenceType === 'weekly' && Array.isArray(recurrenceDays)) {
+    recurrenceDaysMask = encodeDaysToMask(recurrenceDays);
+    // If no days selected, this effectively means "no future fires"
+  }
+
+  // isRecurring flag is derived from recurrenceType
+  const isRecurringFlag = recurrenceType === 'none' ? 0 : 1;
+  const isAllDayFlag = isAllDay ? 1 : 0;
   const status = 'scheduled';
+  const id = randomUUID();
 
+  // Look up user timezone
+  let userTimezone = 'UTC';
+  try {
+    const [userRows] = await db.execute(
+      'SELECT timezone FROM users WHERE id = ? LIMIT 1',
+      [userId]
+    );
+
+    if (userRows.length === 0) {
+      return new Response('Unknown userId', { status: 400 });
+    }
+
+    userTimezone = userRows[0].timezone || 'UTC';
+  } catch (err) {
+    console.error('DB error fetching user timezone in POST /api/reminders:', err);
+    return new Response('Database error', { status: 500 });
+  }
+
+  // Compute nextFireAt using recurrence + leadMinutes
+  const reminderForCompute = {
+    startDateTime: startDate,
+    recurrenceType,
+    recurrenceDaysMask,
+    leadMinutes: leadMinutesNum,
+  };
+
+  const nextFireAt = computeNextFireAtWithLead(
+    reminderForCompute,
+    userTimezone,
+    new Date()
+  );
+
+  if (!nextFireAt) {
+    console.log("next fire error")
+    // If we can't produce a future fire time, reject for now
+    return new Response(
+      'startDateTime and recurrence do not produce a future reminder',
+      { status: 400 }
+    );
+  }
+
+  // Insert into DB
   try {
     await db.execute(
-      `INSERT INTO reminders
-        (id, userId, title, startDateTime, endDateTime, leadMinutes, isRecurring, isAllDay, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO reminders (
+         id,
+         userId,
+         title,
+         startDateTime,
+         endDateTime,
+         leadMinutes,
+         isRecurring,
+         isAllDay,
+         status,
+         recurrenceType,
+         recurrenceDaysMask,
+         nextFireAt
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         userId,
@@ -107,6 +192,9 @@ export async function POST(req) {
         isRecurringFlag,
         isAllDayFlag,
         status,
+        recurrenceType,
+        recurrenceDaysMask,
+        nextFireAt,
       ]
     );
 
@@ -117,9 +205,12 @@ export async function POST(req) {
       startDateTime: startDate,
       endDateTime: endDate,
       leadMinutes: leadMinutesNum,
-      isRecurring: !!isRecurring,
-      isAllDay: !!isAllDay,
+      isRecurring: !!isRecurringFlag,
+      isAllDay: !!isAllDayFlag,
       status,
+      recurrenceType,
+      recurrenceDaysMask,
+      nextFireAt,
     };
 
     return Response.json(newReminder, { status: 201 });
