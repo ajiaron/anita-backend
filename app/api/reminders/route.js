@@ -157,7 +157,6 @@ export async function POST(req) {
   );
 
   if (!nextFireAt) {
-    console.log("next fire error")
     // If we can't produce a future fire time, reject for now
     return new Response(
       'startDateTime and recurrence do not produce a future reminder',
