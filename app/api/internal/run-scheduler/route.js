@@ -23,26 +23,29 @@ export async function POST(req) {
   }
 }
 */
-
 async function handler(req) {
-  // Optional: simple auth using a shared secret
-  const headerSecret = req.headers.get('x-cron-secret');
-  const envSecret = process.env.CRON_SECRET;
+  const auth = req.headers.get('authorization') || '';
+  const expected = process.env.CRON_SECRET;
 
-  if (envSecret && headerSecret !== envSecret) {
-    console.warn('Invalid cron secret');
+  if (expected && auth !== `Bearer ${expected}`) {
     return new Response('Unauthorized', { status: 401 });
-  } 
+  }
 
   try {
     const result = await processDueReminders();
-    console.log('[CRON] processDueReminders result:', result);
     return Response.json(result, { status: 200 });
   } catch (err) {
-    console.error('[CRON] Scheduler error:', err);
-    return new Response('Scheduler error', { status: 500 });
+    console.error('Error in run-scheduler:', err);
+    return new Response('Internal error', { status: 500 });
   }
 }
 
-// Support both GET and POST so you’re flexible
-export { handler as GET, handler as POST };
+// Vercel Cron will call GET by default
+export async function GET(req) {
+  return handler(req);
+}
+
+// You *can* also support POST manually if you ever curl it yourself
+export async function POST(req) {
+  return handler(req);
+}
