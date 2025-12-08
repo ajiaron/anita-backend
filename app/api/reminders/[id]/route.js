@@ -355,6 +355,24 @@ export async function PUT(req, ctx) {
       ]
     );
 
+    // Fix status based on new values
+    await db.execute(
+      `UPDATE reminders
+      SET status = CASE
+        WHEN status IN ('scheduled', 'sent') THEN
+          CASE
+            WHEN recurrenceType = 'none'
+                  AND (nextFireAt IS NULL OR nextFireAt <= NOW())
+              THEN 'sent'
+            ELSE 'scheduled'
+          END
+        ELSE status
+      END
+      WHERE id = ?`,
+      [id]
+    );
+
+
     const [rows] = await db.execute(
       'SELECT * FROM reminders WHERE id = ? LIMIT 1',
       [id]
