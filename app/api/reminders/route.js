@@ -1,7 +1,7 @@
 // app/api/reminders/route.js
 import { randomUUID } from 'crypto';
 import { getDB } from '@/lib/db';
-import { encodeDaysToMask, computeNextFireAtWithLead } from '@/lib/scheduling';
+import { encodeDaysToMask, computeNextFireAtWithLead,mapLocalDaysToUtcDays } from '@/lib/scheduling';
 
 export const runtime = 'nodejs';
 
@@ -111,12 +111,6 @@ export async function POST(req) {
     recurrenceType = 'none';
   }
 
-  // Encode recurrenceDays -> bitmask (only for weekly)
-  let recurrenceDaysMask = 0;
-  if (recurrenceType === 'weekly' && Array.isArray(recurrenceDays)) {
-    recurrenceDaysMask = encodeDaysToMask(recurrenceDays);
-    // If no days selected, this effectively means "no future fires"
-  }
 
   // isRecurring flag is derived from recurrenceType
   const isRecurringFlag = recurrenceType === 'none' ? 0 : 1;
@@ -141,6 +135,20 @@ export async function POST(req) {
     console.error('DB error fetching user timezone in POST /api/reminders:', err);
     return new Response('Database error', { status: 500 });
   }
+
+  // Encode recurrenceDays -> bitmask (only for weekly)
+  let recurrenceDaysMask = 0;
+  if (recurrenceType === 'weekly' && Array.isArray(recurrenceDays)) {
+    // Convert local days (0..6) to UTC days based on startDate + userTimezone
+    const utcDays = mapLocalDaysToUtcDays(
+      recurrenceDays,
+      startDate,
+      userTimezone
+    );
+    recurrenceDaysMask = encodeDaysToMask(utcDays);
+    // If no days selected, this effectively means "no future fires"
+  }
+
 
   // Compute nextFireAt using recurrence + leadMinutes
   const reminderForCompute = {
