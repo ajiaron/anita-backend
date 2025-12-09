@@ -1,6 +1,6 @@
 // app/api/reminders/[id]/route.js
 import { getDB } from '@/lib/db';
-import { encodeDaysToMask, computeNextFireAtWithLead } from '@/lib/scheduling';
+import { encodeDaysToMask, computeNextFireAtWithLead, mapLocalDaysToUtcDays } from '@/lib/scheduling';
 export const runtime = 'nodejs';
 
 // GET /api/reminders/:id
@@ -285,7 +285,12 @@ export async function PUT(req, ctx) {
   if (newRecurrenceType === 'weekly') {
     if (Array.isArray(recurrenceDays)) {
       // if caller passed recurrenceDays, encode them
-      newRecurrenceDaysMask = encodeDaysToMask(recurrenceDays);
+      const utcDays = mapLocalDaysToUtcDays(
+        recurrenceDays,
+        newStartDate,
+        userTimezone
+      );
+      newRecurrenceDaysMask = encodeDaysToMask(utcDays);
     } else {
       // otherwise keep existing mask
       newRecurrenceDaysMask = existing.recurrenceDaysMask || 0;

@@ -1,7 +1,7 @@
 // app/api/reminders/route.js
 import { randomUUID } from 'crypto';
 import { getDB } from '@/lib/db';
-import { encodeDaysToMask, computeNextFireAtWithLead,mapLocalDaysToUtcDays } from '@/lib/scheduling';
+import { encodeDaysToMask, computeNextFireAtWithLead, mapLocalDaysToUtcDays, mapUtcMaskToLocalDays } from '@/lib/scheduling';
 
 export const runtime = 'nodejs';
 
