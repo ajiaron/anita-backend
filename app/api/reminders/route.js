@@ -12,37 +12,63 @@ export async function GET(req) {
   const { searchParams } = new URL(req.url);
 
   const userId = searchParams.get('userId');
-  const from = searchParams.get('from');   // optional ISO string
-  const to = searchParams.get('to');       // optional ISO string
-  const status = searchParams.get('status'); // optional
+  const from = searchParams.get('from');
+  const to = searchParams.get('to');
+  const status = searchParams.get('status');
 
   if (!userId) {
     return new Response('Missing userId', { status: 400 });
   }
 
-  let sql = 'SELECT * FROM reminders WHERE userId = ?';
+  // Join users to get timezone
+  let sql = `
+    SELECT r.*, u.timezone
+    FROM reminders r
+    JOIN users u ON r.userId = u.id
+    WHERE r.userId = ?
+  `;
   const params = [userId];
 
   if (from) {
-    sql += ' AND startDateTime >= ?';
+    sql += ' AND r.startDateTime >= ?';
     params.push(new Date(from));
   }
 
   if (to) {
-    sql += ' AND startDateTime <= ?';
+    sql += ' AND r.startDateTime <= ?';
     params.push(new Date(to));
   }
 
   if (status) {
-    sql += ' AND status = ?';
+    sql += ' AND r.status = ?';
     params.push(status);
   }
 
-  sql += ' ORDER BY startDateTime ASC';
+  sql += ' ORDER BY r.startDateTime ASC';
 
   try {
     const [rows] = await db.execute(sql, params);
-    return Response.json(rows, { status: 200 });
+
+    // Map UTC mask -> local days for weekly recurrences
+    const withLocalDays = rows.map((r) => {
+      let recurrenceDaysLocal = [];
+
+      if (r.recurrenceType === 'weekly' && r.recurrenceDaysMask) {
+        const tz = r.timezone || 'UTC';
+        recurrenceDaysLocal = mapUtcMaskToLocalDays(
+          r.recurrenceDaysMask,
+          r.startDateTime,
+          tz
+        );
+      }
+
+      return {
+        ...r,
+        recurrenceDaysLocal, // <-- use this in frontend for preselection
+      };
+    });
+
+    return Response.json(withLocalDays, { status: 200 });
   } catch (err) {
     console.error('DB error in GET /api/reminders:', err);
     return new Response('Database error', { status: 500 });
